@@ -1,0 +1,104 @@
+name: OpenCodeReview
+
+concurrency:
+  group: >-
+    ${{
+      (
+        (
+          github.event_name == 'pull_request'
+          && github.event.pull_request.draft == false
+          && github.event.pull_request.head.repo.full_name == github.repository
+          && github.actor != 'dependabot[bot]'
+        )
+        || (
+          github.event_name == 'issue_comment'
+          && github.event.issue.pull_request != null
+          && github.event.comment.user.type != 'Bot'
+          && github.actor == github.repository_owner
+          && (
+            startsWith(github.event.comment.body, '/open-code-review')
+            || startsWith(github.event.comment.body, '@open-code-review')
+          )
+        )
+      )
+      && format('ocr-{0}', github.event.pull_request.number || github.event.issue.number)
+      || format('noop-{0}', github.run_id)
+    }}
+  cancel-in-progress: true
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  issues: read
+  pull-requests: write
+
+jobs:
+  review:
+    name: review
+    if: >-
+      (
+        github.event_name == 'pull_request'
+        && github.event.pull_request.draft == false
+        && github.event.pull_request.head.repo.full_name == github.repository
+        && github.actor != 'dependabot[bot]'
+      )
+      || (
+        github.event_name == 'issue_comment'
+        && github.event.issue.pull_request != null
+        && github.event.comment.user.type != 'Bot'
+        && github.actor == github.repository_owner
+        && (
+          startsWith(github.event.comment.body, '/open-code-review')
+          || startsWith(github.event.comment.body, '@open-code-review')
+        )
+      )
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Get PR context
+        id: pr-context
+        if: github.event_name == 'issue_comment'
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const { data: pullRequest } = await github.rest.pulls.get({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              pull_number: context.issue.number,
+            });
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+            if (!pullRequest.head.repo || pullRequest.head.repo.full_name !== expectedRepo) {
+              core.setFailed('Skipping OpenCodeReview for fork pull request.');
+              return;
+            }
+            core.setOutput('base_ref', pullRequest.base.ref);
+            core.setOutput('head_sha', pullRequest.head.sha);
+
+      - name: Run OpenCodeReview
+        uses: alibaba/open-code-review@e5fa828b46402260be812065b284e84211358f4e # v1.15.2
+        with:
+          llm_url: ${{ vars.OCR_LLM_URL || 'https://api.deepseek.com' }}
+          llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
+          llm_model: ${{ vars.OCR_LLM_MODEL || 'deepseek-flash' }}
+          llm_use_anthropic: 'false'
+          llm_protocol: 'openai'
+          llm_extra_body: '{}'
+          effort: ${{ vars.OCR_EFFORT || 'medium' }}
+          max_tokens_budget: '1000000'
+          background: >-
+            Thorn is a Go coding agent built in stages (see docs/roadmap.md
+            and AGENTS.md). Review only defects within the scope of this PR
+            and do not flag features intentionally planned for later stages.
+          base_ref: ${{ steps.pr-context.outputs.base_ref || github.base_ref }}
+          head_sha: ${{ steps.pr-context.outputs.head_sha || github.event.pull_request.head.sha }}
+          pr_number: ${{ github.event.pull_request.number || github.event.issue.number }}
+          route_severity_below: 'low'
+          sticky_summary: 'false'
+          incremental: 'true'
+          incremental_overlap_mode: 'inclusive_iou'
+          incremental_overlap_threshold: '0.5'
