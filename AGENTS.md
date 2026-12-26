@@ -13,4 +13,6 @@
 - Never commit or push directly to `main`. Do work on a short-lived branch (`feat/...`, `fix/...`, `chore/...`).
 - Keep `main` always green with linear history and one clean commit per increment (squash-merge or rebase/fast-forward).
 - Use concise imperative subject lines (`add X`, `fix Y`), <= 72 chars.
+- Include a short commit body (~72 col wrap) explaining "why" and key design choices, never repeating file-by-file diff details.
+- Update `[Unreleased]` in `CHANGELOG.md` for user-facing changes.
 - Do not add `Co-Authored-By` or AI attribution trailers.

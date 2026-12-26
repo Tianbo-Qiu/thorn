@@ -17,10 +17,11 @@ coverage.*
 go.work
 go.work.sum
 
-# Environment files
+# Environment and local config
 .env
 .env.*
 !.env.example
+config.local.toml
 
 # Editor / IDE
 .idea/
