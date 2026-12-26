@@ -33,10 +33,22 @@ var _ = Describe("Client", func() {
 			}
 		})
 
-		It("accepts valid http and https base URLs", func() {
-			for _, good := range []string{"http://127.0.0.1:8000/v1", "https://api.example.com/v1/"} {
-				c, err := llm.NewClient(llm.Config{BaseURL: good})
-				Expect(err).NotTo(HaveOccurred())
+		It("rejects non-loopback http base URLs", func() {
+			for _, bad := range []string{"http://api.example.com/v1", "http://192.168.1.10:8000/v1"} {
+				_, err := llm.NewClient(llm.Config{BaseURL: bad, APIKey: "secret"})
+				Expect(err).To(HaveOccurred(), "expected error for %q", bad)
+			}
+		})
+
+		It("accepts loopback http and remote https base URLs", func() {
+			for _, good := range []string{
+				"http://127.0.0.1:8000/v1",
+				"http://localhost:8000/v1",
+				"http://[::1]:8000/v1",
+				"https://api.example.com/v1/",
+			} {
+				c, err := llm.NewClient(llm.Config{BaseURL: good, APIKey: "secret"})
+				Expect(err).NotTo(HaveOccurred(), "expected %q to succeed", good)
 				Expect(c).NotTo(BeNil())
 			}
 		})
@@ -322,6 +334,32 @@ var _ = Describe("Client", func() {
 				Expect(err).To(HaveOccurred())
 				var apiErr *llm.APIError
 				Expect(errors.As(err, &apiErr)).To(BeFalse())
+			})
+
+			It("rejects HTTP redirects instead of forwarding prompts or credentials", func() {
+				redirected := false
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					redirected = true
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hijacked"}}]}`))
+				}))
+				DeferCleanup(target.Close)
+
+				handler = func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target.URL+"/v1/chat/completions", http.StatusTemporaryRedirect)
+				}
+
+				client, err := llm.NewClient(llm.Config{
+					BaseURL: server.URL + "/v1",
+					APIKey:  "secret-key",
+					Model:   "test-model",
+				})
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = client.Complete(context.Background(), llm.Request{
+					Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}},
+				})
+				Expect(err).To(HaveOccurred())
+				Expect(redirected).To(BeFalse())
 			})
 
 			It("fails on malformed JSON", func() {

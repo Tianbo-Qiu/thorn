@@ -9,11 +9,15 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"strings"
 )
 
-const maxErrorBodyBytes = 64 << 10
+const (
+	maxErrorBodyBytes    = 64 << 10
+	maxResponseBodyBytes = 16 << 20
+)
 
 // Role identifies the author of a [Message] in a conversation.
 type Role string
@@ -89,6 +93,9 @@ func NewClient(cfg Config) (*Client, error) {
 	if (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("llm: base URL must include http or https scheme and host: %q", rawURL)
 	}
+	if u.Scheme == "http" && !isLoopbackHost(u.Hostname()) {
+		return nil, fmt.Errorf("llm: non-loopback base URL must use https: %q", rawURL)
+	}
 
 	u.Path = strings.TrimRight(u.Path, "/") + "/chat/completions"
 
@@ -96,7 +103,13 @@ func NewClient(cfg Config) (*Client, error) {
 	if httpClient == nil {
 		// Avoid a short whole-request timeout because local inference can run
 		// for minutes. Callers bound request lifetime via context.
-		httpClient = &http.Client{}
+		// Reject redirects so prompts and credentials cannot be forwarded to
+		// another origin or downgraded to HTTP.
+		httpClient = &http.Client{
+			CheckRedirect: func(*http.Request, []*http.Request) error {
+				return errors.New("llm: redirects are not allowed")
+			},
+		}
 	}
 
 	return &Client{
@@ -156,8 +169,16 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 		return Response{}, parseAPIError(httpResp.StatusCode, httpResp.Body)
 	}
 
+	rawResp, err := io.ReadAll(io.LimitReader(httpResp.Body, maxResponseBodyBytes+1))
+	if err != nil {
+		return Response{}, fmt.Errorf("llm: read response: %w", err)
+	}
+	if int64(len(rawResp)) > maxResponseBodyBytes {
+		return Response{}, fmt.Errorf("llm: response body exceeds %d bytes", maxResponseBodyBytes)
+	}
+
 	var wireResp chatResponse
-	if err := json.NewDecoder(httpResp.Body).Decode(&wireResp); err != nil {
+	if err := json.Unmarshal(rawResp, &wireResp); err != nil {
 		return Response{}, fmt.Errorf("llm: decode response: %w", err)
 	}
 	if len(wireResp.Choices) == 0 {
@@ -176,6 +197,14 @@ func (c *Client) Complete(ctx context.Context, req Request) (Response, error) {
 			Content: msg.Content,
 		},
 	}, nil
+}
+
+func isLoopbackHost(host string) bool {
+	if strings.EqualFold(host, "localhost") {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 func parseAPIError(statusCode int, body io.Reader) error {

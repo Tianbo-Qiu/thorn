@@ -28,8 +28,8 @@ Switch named providers for a single call:
 go run ./cmd/thorn -provider remote "hello"
 ```
 
-Or run without any config file:
+Or run without any config file (replace `YOUR_MODEL` with your model name):
 
 ```sh
-go run ./cmd/thorn -base-url http://127.0.0.1:8000/v1 -model <model> "hello"
+go run ./cmd/thorn -base-url http://127.0.0.1:8000/v1 -model YOUR_MODEL "hello"
 ```
