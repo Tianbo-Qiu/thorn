@@ -6,6 +6,7 @@ concurrency:
       (
         (
           github.event_name == 'pull_request'
+          && github.event.pull_request.draft == false
           && github.event.pull_request.head.repo.full_name == github.repository
           && github.actor != 'dependabot[bot]'
         )
@@ -27,7 +28,7 @@ concurrency:
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, ready_for_review]
   issue_comment:
     types: [created]
 
@@ -42,6 +43,7 @@ jobs:
     if: >-
       (
         github.event_name == 'pull_request'
+        && github.event.pull_request.draft == false
         && github.event.pull_request.head.repo.full_name == github.repository
         && github.actor != 'dependabot[bot]'
       )
@@ -69,6 +71,11 @@ jobs:
               repo: context.repo.repo,
               pull_number: context.issue.number,
             });
+            const expectedRepo = `${context.repo.owner}/${context.repo.repo}`;
+            if (!pullRequest.head.repo || pullRequest.head.repo.full_name !== expectedRepo) {
+              core.setFailed('Skipping OpenCodeReview for fork pull request.');
+              return;
+            }
             core.setOutput('base_ref', pullRequest.base.ref);
             core.setOutput('head_sha', pullRequest.head.sha);
 
@@ -87,9 +94,10 @@ jobs:
             Thorn is a Go coding agent built in stages (see docs/roadmap.md
             and AGENTS.md). Review only defects within the scope of this PR
             and do not flag features intentionally planned for later stages.
-          base_ref: ${{ steps.pr-context.outputs.base_ref }}
-          head_sha: ${{ steps.pr-context.outputs.head_sha }}
+          base_ref: ${{ steps.pr-context.outputs.base_ref || github.base_ref }}
+          head_sha: ${{ steps.pr-context.outputs.head_sha || github.event.pull_request.head.sha }}
           pr_number: ${{ github.event.pull_request.number || github.event.issue.number }}
+          route_severity_below: 'low'
           sticky_summary: 'false'
           incremental: 'true'
           incremental_overlap_mode: 'inclusive_iou'
