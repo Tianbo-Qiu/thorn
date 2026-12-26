@@ -15,12 +15,14 @@ permissions:
 jobs:
   review:
     name: review
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - name: Run OpenCodeReview
-        uses: alibaba/open-code-review@v1.15.2
+        uses: alibaba/open-code-review@e5fa828b46402260be812065b284e84211358f4e # v1.15.2
         with:
           llm_url: ${{ vars.OCR_LLM_URL || 'https://api.deepseek.com' }}
           llm_auth_token: ${{ secrets.OCR_LLM_AUTH_TOKEN }}
@@ -28,7 +30,12 @@ jobs:
           llm_use_anthropic: 'false'
           llm_protocol: 'openai'
           llm_extra_body: '{}'
-          effort: 'low'
+          effort: ${{ vars.OCR_EFFORT || 'medium' }}
+          max_tokens_budget: '1000000'
+          background: >-
+            Thorn is a Go coding agent built in stages (see docs/roadmap.md
+            and AGENTS.md). Review only defects within the scope of this PR
+            and do not flag features intentionally planned for later stages.
           sticky_summary: 'true'
           incremental: 'true'
           incremental_overlap_mode: 'inclusive_iou'
