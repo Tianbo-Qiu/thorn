@@ -1,0 +1,11 @@
+default = "omlx"
+
+[providers.omlx]
+base_url = "http://127.0.0.1:8000/v1"
+api_key_env = "OMLX_API_KEY"
+model = "Qwen4-35B-A3B-oQ4e-mtp"
+
+[providers.remote]
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+model = "openai/gpt-4.1"
