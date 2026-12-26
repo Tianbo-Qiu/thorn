@@ -8,6 +8,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and
 
 ### Added
 - Non-streaming chat completions against OpenAI-compatible endpoints.
-- Provider configuration via optional `config.local.toml` or
-  `~/.config/thorn/config.toml`, with environment variable and CLI flag overrides.
+- Provider configuration via optional `~/.config/thorn/config.toml` or an
+  explicit `-config` / `THORN_CONFIG` path, with environment variable and CLI
+  flag overrides.
 - One-shot CLI invocation (`thorn [flags] <prompt>`).

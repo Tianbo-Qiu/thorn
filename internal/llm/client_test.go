@@ -44,6 +44,7 @@ var _ = Describe("Client", func() {
 			for _, good := range []string{
 				"http://127.0.0.1:8000/v1",
 				"http://localhost:8000/v1",
+				"http://LOCALHOST:8000/v1",
 				"http://[::1]:8000/v1",
 				"https://api.example.com/v1/",
 			} {
@@ -204,6 +205,32 @@ var _ = Describe("Client", func() {
 			Expect(gotModel).To(Equal("override-model"))
 		})
 
+		It("normalizes uppercase localhost to lowercase before sending requests", func() {
+			var gotHost string
+			customHTTP := &http.Client{
+				Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+					gotHost = r.URL.Host
+					return &http.Response{
+						StatusCode: http.StatusOK,
+						Header:     http.Header{"Content-Type": []string{"application/json"}},
+						Body:       http.NoBody,
+					}, nil
+				}),
+			}
+
+			client, err := llm.NewClient(llm.Config{
+				BaseURL:    "http://LOCALHOST:8000/v1",
+				Model:      "test-model",
+				HTTPClient: customHTTP,
+			})
+			Expect(err).NotTo(HaveOccurred())
+
+			_, _ = client.Complete(context.Background(), llm.Request{
+				Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}},
+			})
+			Expect(gotHost).To(Equal("localhost:8000"))
+		})
+
 		It("uses a caller-provided HTTPClient", func() {
 			called := false
 			customHTTP := &http.Client{
@@ -360,6 +387,35 @@ var _ = Describe("Client", func() {
 				})
 				Expect(err).To(HaveOccurred())
 				Expect(redirected).To(BeFalse())
+			})
+
+			It("rejects HTTP redirects even when a caller provides a custom HTTPClient", func() {
+				redirected := false
+				target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					redirected = true
+					_, _ = w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"hijacked"}}]}`))
+				}))
+				DeferCleanup(target.Close)
+
+				handler = func(w http.ResponseWriter, r *http.Request) {
+					http.Redirect(w, r, target.URL+"/v1/chat/completions", http.StatusTemporaryRedirect)
+				}
+
+				customHTTP := &http.Client{}
+				client, err := llm.NewClient(llm.Config{
+					BaseURL:    server.URL + "/v1",
+					APIKey:     "secret-key",
+					Model:      "test-model",
+					HTTPClient: customHTTP,
+				})
+				Expect(err).NotTo(HaveOccurred())
+
+				_, err = client.Complete(context.Background(), llm.Request{
+					Messages: []llm.Message{{Role: llm.RoleUser, Content: "hi"}},
+				})
+				Expect(err).To(HaveOccurred())
+				Expect(redirected).To(BeFalse())
+				Expect(customHTTP.CheckRedirect).To(BeNil())
 			})
 
 			It("fails on malformed JSON", func() {

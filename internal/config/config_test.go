@@ -40,6 +40,10 @@ var _ = Describe("Load", func() {
 		Expect(os.WriteFile(path, []byte(content), 0o644)).To(Succeed())
 	}
 
+	userConfigFile := func() string {
+		return filepath.Join(xdgDir, "thorn", "config.toml")
+	}
+
 	Context("when no config file exists", func() {
 		It("loads settings from THORN_* environment variables", func() {
 			GinkgoT().Setenv("THORN_BASE_URL", "http://127.0.0.1:8000/v1")
@@ -108,8 +112,8 @@ model = "ollama-local"
 			GinkgoT().Setenv("TEST_REMOTE_KEY", "remote-secret")
 		})
 
-		It("loads the default provider from ./config.local.toml", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+		It("loads the default provider from XDG user config", func() {
+			writeFile(userConfigFile(), sampleConfig)
 
 			cfg, err := config.Load(config.Overrides{})
 			Expect(err).NotTo(HaveOccurred())
@@ -120,8 +124,21 @@ model = "ollama-local"
 			}))
 		})
 
-		It("loads a provider without api_key_env with an empty key", func() {
+		It("ignores config.local.toml in the working directory unless explicitly configured", func() {
 			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+
+			cfg, err := config.Load(config.Overrides{})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg).To(Equal(config.Config{}))
+
+			cfg, err = config.Load(config.Overrides{ConfigPath: "config.local.toml"})
+			Expect(err).NotTo(HaveOccurred())
+			Expect(cfg.BaseURL).To(Equal("http://127.0.0.1:8000/v1"))
+			Expect(cfg.APIKey).To(Equal("omlx-secret"))
+		})
+
+		It("loads a provider without api_key_env with an empty key", func() {
+			writeFile(userConfigFile(), sampleConfig)
 
 			cfg, err := config.Load(config.Overrides{Provider: "open"})
 			Expect(err).NotTo(HaveOccurred())
@@ -130,14 +147,6 @@ model = "ollama-local"
 				APIKey:  "",
 				Model:   "ollama-local",
 			}))
-		})
-
-		It("falls back to XDG user config when no local config exists", func() {
-			writeFile(filepath.Join(xdgDir, "thorn", "config.toml"), sampleConfig)
-
-			cfg, err := config.Load(config.Overrides{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.Model).To(Equal("qwen-local"))
 		})
 
 		It("falls back to ~/.config/thorn/config.toml when XDG_CONFIG_HOME is unset", func() {
@@ -149,22 +158,6 @@ model = "ollama-local"
 			cfg, err := config.Load(config.Overrides{})
 			Expect(err).NotTo(HaveOccurred())
 			Expect(cfg.Model).To(Equal("qwen-local"))
-		})
-
-		It("prefers ./config.local.toml over user config", func() {
-			writeFile(filepath.Join(xdgDir, "thorn", "config.toml"), sampleConfig)
-			writeFile(filepath.Join(workDir, "config.local.toml"), `
-default = "omlx"
-
-[providers.omlx]
-base_url = "http://127.0.0.1:9000/v1"
-model = "local-override"
-`)
-
-			cfg, err := config.Load(config.Overrides{})
-			Expect(err).NotTo(HaveOccurred())
-			Expect(cfg.BaseURL).To(Equal("http://127.0.0.1:9000/v1"))
-			Expect(cfg.Model).To(Equal("local-override"))
 		})
 
 		It("supports THORN_CONFIG and lets ConfigPath override it", func() {
@@ -194,7 +187,7 @@ model = "flag-file-model"
 		})
 
 		It("switches providers with the provider override or THORN_PROVIDER", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 
 			GinkgoT().Setenv("THORN_PROVIDER", "remote")
 			cfg, err := config.Load(config.Overrides{})
@@ -209,22 +202,21 @@ model = "flag-file-model"
 		})
 
 		It("fails fast on an unknown provider and lists available ones", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 
 			_, err := config.Load(config.Overrides{Provider: "typo"})
 			Expect(err).To(MatchError(ContainSubstring("available: omlx, open, remote")))
 		})
 
-		It("fails on malformed local TOML instead of falling back to user config", func() {
-			writeFile(filepath.Join(xdgDir, "thorn", "config.toml"), sampleConfig)
-			writeFile(filepath.Join(workDir, "config.local.toml"), `default = [broken`)
+		It("fails on malformed TOML", func() {
+			writeFile(userConfigFile(), `default = [broken`)
 
 			_, err := config.Load(config.Overrides{})
 			Expect(err).To(HaveOccurred())
 		})
 
 		It("rejects unknown keys in the TOML file", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), `
+			writeFile(userConfigFile(), `
 default = "omlx"
 
 [providers.omlx]
@@ -237,7 +229,7 @@ model = "qwen-local"
 		})
 
 		It("fails when api_key_env is unset and no key override is provided", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 			GinkgoT().Setenv("TEST_OMLX_KEY", "")
 
 			_, err := config.Load(config.Overrides{})
@@ -245,7 +237,7 @@ model = "qwen-local"
 		})
 
 		It("allows an explicit key override even when api_key_env is unset", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 			GinkgoT().Setenv("TEST_OMLX_KEY", "")
 
 			cfg, err := config.Load(config.Overrides{APIKey: "override-key"})
@@ -254,7 +246,7 @@ model = "qwen-local"
 		})
 
 		It("does not leak the default provider key when base-url is overridden via flag or env without a provider", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 
 			cfg, err := config.Load(config.Overrides{
 				BaseURL: "http://localhost:11434/v1",
@@ -279,7 +271,7 @@ model = "qwen-local"
 		})
 
 		It("applies a base-url override on top of an explicitly named provider", func() {
-			writeFile(filepath.Join(workDir, "config.local.toml"), sampleConfig)
+			writeFile(userConfigFile(), sampleConfig)
 
 			cfg, err := config.Load(config.Overrides{
 				Provider: "omlx",

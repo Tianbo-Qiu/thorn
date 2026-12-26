@@ -13,8 +13,6 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-const localConfigName = "config.local.toml"
-
 // Config holds the resolved provider settings for a CLI invocation.
 type Config struct {
 	BaseURL string
@@ -43,9 +41,9 @@ type provider struct {
 	Model     string `toml:"model"`
 }
 
-// Load resolves effective settings in increasing precedence: optional config
-// file (./config.local.toml or ~/.config/thorn/config.toml), THORN_* env vars,
-// and CLI overrides.
+// Load resolves effective settings in increasing precedence: optional user
+// config (~/.config/thorn/config.toml, or an explicit path via ConfigPath or
+// THORN_CONFIG), THORN_* env vars, and CLI overrides.
 func Load(overrides Overrides) (Config, error) {
 	fc, err := loadFile(overrides.ConfigPath)
 	if err != nil {
@@ -93,26 +91,27 @@ func loadFile(overridePath string) (fileConfig, error) {
 		return decodeFile(explicit)
 	}
 
-	for _, path := range defaultPaths() {
-		fc, err := decodeFile(path)
-		if errors.Is(err, os.ErrNotExist) {
-			continue
-		}
-		return fc, err
+	path, ok := userConfigPath()
+	if !ok {
+		return fileConfig{}, nil
 	}
 
-	return fileConfig{}, nil
+	fc, err := decodeFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return fileConfig{}, nil
+	}
+	return fc, err
 }
 
-func defaultPaths() []string {
-	paths := []string{localConfigName}
+func userConfigPath() (string, bool) {
 	if xdg := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME")); xdg != "" {
-		return append(paths, filepath.Join(xdg, "thorn", "config.toml"))
+		return filepath.Join(xdg, "thorn", "config.toml"), true
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		paths = append(paths, filepath.Join(home, ".config", "thorn", "config.toml"))
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", false
 	}
-	return paths
+	return filepath.Join(home, ".config", "thorn", "config.toml"), true
 }
 
 func decodeFile(path string) (fileConfig, error) {
